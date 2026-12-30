@@ -4,7 +4,8 @@ WORKDIR /app
 ENV HOST=0.0.0.0 PORT=8787 REPO_CACHE_DIR=/tmp/aicorn-repo
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && chown node:node /app
 COPY --chown=node:node mcp-server/package.json mcp-server/package-lock.json ./
 USER node
 RUN npm ci --include=dev --no-audit --no-fund && npm cache clean --force
