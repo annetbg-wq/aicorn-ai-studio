@@ -63,6 +63,19 @@ app.set('trust proxy', true);
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 const HOST = process.env.HOST ?? '127.0.0.1';
 
+// Isolated infrastructure smoke test: do not expose Studio operations until
+// remote auth, persistence, and preview isolation have been verified.
+if (process.env.AIC_STAGING_HEALTH_ONLY === '1') {
+  app.use((req, res, next) => {
+    if ((req.method === 'GET' || req.method === 'HEAD') &&
+        ['/health', '/api/health', '/api/prototype_durability/health'].includes(req.path)) {
+      return next();
+    }
+    return res.status(403).json({ error: 'Infrastructure health-only staging mode' });
+  });
+}
+
+
 app.use((req, res, next) => {
   if (!applyCorsHeaders(req, res)) return;
   if (req.method === 'OPTIONS') { res.sendStatus(200); return; }
