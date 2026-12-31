@@ -314,6 +314,16 @@ async function sendPreviewIndexHtml(
 
 // ── public API ────────────────────────────────────────────────────────────────
 
+/** For hosted previews a capability prefix authorizes all relative assets,
+ * including dynamically imported chunks, without exposing the Studio JWT. */
+export function readHostedPreviewCapability(req: Pick<express.Request, 'path' | 'query' | 'get'>): string | null {
+  const matched = req.path.match(/^\/_cap\/([A-Za-z0-9_-]{16,200})(?:\/|$)/);
+  if (matched) return matched[1];
+  if (!['/', '/index.html'].includes(req.path)) return null;
+  const token = normalizePreviewSessionToken(req.query.previewSession ?? req.get('X-Preview-Session'));
+  return token && /^[A-Za-z0-9_-]{16,200}$/.test(token) ? token : null;
+}
+
 /**
  * Mount static route for immutable build snapshots.
  * Expected URL: /preview/:buildId
@@ -321,13 +331,28 @@ async function sendPreviewIndexHtml(
 export function registerPreviewBuildRoute(app: express.Express): void {
   app.use('/preview/:buildId', (req, res, next) => {
     const { buildId } = req.params;
+    if (!/^[\w-]{8,128}$/.test(buildId)) return res.status(400).send('Invalid build id');
     const buildPath = path.join(BUILDS_WORKSPACE, buildId);
     if (!fs.existsSync(buildPath)) return res.status(404).send('Build not found');
 
     const queryToken = normalizePreviewSessionToken(req.query.previewSession);
     const headerToken = normalizePreviewSessionToken(req.get('X-Preview-Session'));
-    const sessionToken = queryToken ?? headerToken;
-    const redirectPath = getPreviewDocumentTrailingSlashRedirectPath(req.originalUrl, buildId);
+    let sessionToken = queryToken ?? headerToken;
+    if (process.env.AIC_REMOTE_STUDIO === '1') {
+      const capability = readHostedPreviewCapability(req);
+      if (!capability || !validatePreviewBuildSession(buildId, capability)) {
+        return res.status(403).send('Preview access denied');
+      }
+      const prefix = '/_cap/' + capability;
+      if (!req.path.startsWith(prefix + '/')) {
+        return res.redirect(302, '/preview/' + buildId + prefix + '/');
+      }
+      // Serve the actual asset underneath the capability prefix.
+      // Relative chunk/stylesheet URLs preserve the prefix automatically.
+      req.url = req.url.slice(prefix.length) || '/';
+      sessionToken = capability;
+    }
+    const redirectPath = process.env.AIC_REMOTE_STUDIO === '1' ? null : getPreviewDocumentTrailingSlashRedirectPath(req.originalUrl, buildId);
     if (redirectPath) {
       return res.redirect(302, redirectPath);
     }
@@ -959,10 +984,16 @@ window.addEventListener('unhandledrejection', (e) => {
   try {
     await new Promise<void>((resolve, reject) => {
       const child = spawn(
-        'npx',
-        ['vite', 'build', '--outDir', outDir, '--emptyOutDir'],
+        process.env.AIC_REMOTE_STUDIO === '1'
+          ? process.execPath
+          : 'npx',
+        process.env.AIC_REMOTE_STUDIO === '1'
+          ? [path.join(PREVIEW_WORKSPACE, 'node_modules', 'vite', 'bin', 'vite.js'), 'build', '--outDir', outDir, '--emptyOutDir']
+          : ['vite', 'build', '--outDir', outDir, '--emptyOutDir'],
         {
           cwd: PREVIEW_WORKSPACE,
+          // Do not pass server-side API/Supabase keys to the hosted Vite compiler.
+          ...(process.env.AIC_REMOTE_STUDIO === '1' ? { env: { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'production', CI: 'true' } } : {}),
           stdio: 'pipe',
           shell: process.platform === 'win32',
         },
@@ -972,7 +1003,10 @@ window.addEventListener('unhandledrejection', (e) => {
       child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
       child.stdout?.on('data', () => {}); // drain to avoid backpressure
 
+      const timeout = setTimeout(() => child.kill('SIGKILL'), 90_000);
+      child.on('error', error => { clearTimeout(timeout); reject(error); });
       child.on('close', (code) => {
+        clearTimeout(timeout);
         if (code === 0) {
           console.log(`[preview-manager] build complete: ${buildId}`);
           resolve();

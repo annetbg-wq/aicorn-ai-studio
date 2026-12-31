@@ -6,6 +6,7 @@
  */
 
 import { supabase } from '../lib/supabase';
+import { studioBackendFetch } from './StudioBackend';
 import { canUseDevAuthBypass } from './internalAccess';
 import { interceptForDiagnosticRun, interceptForDiagnosticRunStream } from './DiagnosticIntercept';
 
@@ -121,6 +122,17 @@ async function proxyRequestWithSessionFallback(
   // timeouts (QUIC/150 s limit) on long generation requests.
   if (devBypassEnabled && !isPlaywrightTest) {
     return directLLMRequest(endpoint, headers, body, stream, method, signal);
+  }
+
+  // Production uses the authenticated, streaming Rundea proxy, not Edge Function wall-clock limits.
+  if (!devBypassEnabled && !isPlaywrightTest && String(import.meta.env.VITE_API_URL || '').startsWith('https://')) {
+    const hosted = await studioBackendFetch('/api/llm-proxy', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint, headers, body, stream, method }), signal,
+    });
+    if (hosted.ok) return hosted;
+    const details = await hosted.text().catch(() => '');
+    throw new Error(`LLM Proxy ${hosted.status}: ${details.slice(0, 300)}`);
   }
 
   let resp: Response;

@@ -1,3 +1,4 @@
+import { studioBackendFetch } from '../../services/StudioBackend';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   getDevAgentCliStatus,
@@ -360,7 +361,7 @@ const SessionPanel: React.FC<{ onLog: (e: Omit<LogEntry, 'id' | 'ts'>) => void }
 
   const fetchSessions = useCallback(async () => {
     try {
-      const r = await fetch(`${BRIDGE_BASE}/sessions`);
+      const r = await studioBackendFetch(`${BRIDGE_BASE}/sessions`);
       if (!r.ok) return;
       const data: SessionSnap[] = await r.json();
       if (!Array.isArray(data)) return;
@@ -484,7 +485,7 @@ const DevModePanel: React.FC = () => {
   // ── Bridge health + CLI status ─────────────────────────────────────────────
   const pollBridge = useCallback(async () => {
     try {
-      const r = await fetch(`${BRIDGE_BASE}/token`);
+      const r = await studioBackendFetch(`${BRIDGE_BASE}/token`);
       const ok = r.ok;
       setBridgeOk(ok);
 

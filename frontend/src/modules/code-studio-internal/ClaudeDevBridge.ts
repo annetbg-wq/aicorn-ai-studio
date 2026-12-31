@@ -1,3 +1,4 @@
+import { studioBackendFetch } from '../../services/StudioBackend';
 const BRIDGE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000';
 
 export type DevAgentProvider = 'off' | 'claude' | 'codex';
@@ -31,7 +32,7 @@ export async function callDevAgentBridge(
   model: string = 'claude-sonnet-4-6',
   system?: string,
 ): Promise<BridgeResponse> {
-  const response = await fetch(`${BRIDGE_URL}/chat`, {
+  const response = await studioBackendFetch(`${BRIDGE_URL}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sessionId, message, model, system }),
@@ -58,7 +59,7 @@ export async function getDevAgentCliStatus(): Promise<{
   codex: { available: boolean; version: string | null; reason?: string };
 }> {
   try {
-    const r = await fetch(`${BRIDGE_URL}/token`);
+    const r = await studioBackendFetch(`${BRIDGE_URL}/token`);
     const d = await r.json();
     return {
       claude: {
@@ -82,7 +83,7 @@ export async function getDevAgentCliStatus(): Promise<{
 
 export async function getDevAgentMode(): Promise<ModeStatus> {
   try {
-    const r = await fetch(`${BRIDGE_URL}/dev-agent-mode`);
+    const r = await studioBackendFetch(`${BRIDGE_URL}/dev-agent-mode`);
     return await r.json();
   } catch {
     return {
@@ -97,7 +98,7 @@ export async function getDevAgentMode(): Promise<ModeStatus> {
 }
 
 export async function setDevAgentMode(provider: DevAgentProvider): Promise<ModeStatus> {
-  const r = await fetch(`${BRIDGE_URL}/dev-agent-mode`, {
+  const r = await studioBackendFetch(`${BRIDGE_URL}/dev-agent-mode`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ provider }),
@@ -123,7 +124,7 @@ export async function createSession(
   stack?: string,
   features?: string[],
 ): Promise<{ sessionId: string; projectSummary: any }> {
-  const r = await fetch(`${BRIDGE_URL}/sessions/new`, {
+  const r = await studioBackendFetch(`${BRIDGE_URL}/sessions/new`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ idea, stack, features }),

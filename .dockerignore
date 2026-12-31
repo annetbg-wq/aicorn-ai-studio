@@ -1,0 +1,12 @@
+.git
+**/node_modules
+**/.env
+**/.env.*
+**/.codex-home
+**/.claude
+**/sessions
+**/dist
+builds
+artifacts
+test-results
+.prototype-runs

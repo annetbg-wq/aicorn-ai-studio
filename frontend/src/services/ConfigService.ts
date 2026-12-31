@@ -1,3 +1,4 @@
+import { studioBackendFetch } from './StudioBackend';
 // ── Public types ─────────────────────────────────────────────────────────────
 
 /**
@@ -702,7 +703,7 @@ export const ConfigService = {
     const storageKey = PROVIDER_KEYS[provider];
     if (storageKey) set(storageKey, key);
     try {
-      await fetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/provider-keys`, {
+      await studioBackendFetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/provider-keys`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ provider, key }),
@@ -720,7 +721,7 @@ export const ConfigService = {
   async loadProviderKeysFromBackend(): Promise<void> {
     try {
       // Optional flags-only probe, never fetches key values and never mutates localStorage.
-      await fetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/provider-keys`);
+      await studioBackendFetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/provider-keys`);
     } catch {
       // backend not running — keep existing local/user/cloud values untouched
     }
@@ -745,7 +746,7 @@ export const ConfigService = {
    */
   async loadFromBackend(): Promise<void> {
     try {
-      const res = await fetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/agent-config`);
+      const res = await studioBackendFetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/agent-config`);
       if (!res.ok) return;
       const responseData = await res.json() as Record<string, unknown>;
 
@@ -841,7 +842,7 @@ export const ConfigService = {
    */
   async saveToBackend(agentId: string, config: AgentConfig): Promise<void> {
     try {
-      await fetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/agent-config`, {
+      await studioBackendFetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/agent-config`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ agentId, config }),

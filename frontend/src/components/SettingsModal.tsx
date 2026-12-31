@@ -1,3 +1,4 @@
+import { studioBackendFetch } from '../services/StudioBackend';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { X, Search, Check, ChevronDown, ChevronUp, Eye, EyeOff, Zap, ShieldAlert, Trash2, Plus, Loader2, CheckCircle2, AlertCircle, ExternalLink, Download, Upload, RotateCcw, Save } from 'lucide-react';
 import type { FigmaAccount } from '../services/IdentityService';
@@ -496,7 +497,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
 
     try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/dev-agent-mode`, {
+      const response = await studioBackendFetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/dev-agent-mode`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ provider: nextProvider }),
@@ -514,7 +515,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (!isOpen || !canSeeDevMode) return;
-    fetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/dev-agent-mode`)
+    studioBackendFetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/dev-agent-mode`)
       .then(r => r.json())
       .then(data => setDevAgentProvider(syncLocalDevAgentMode(data)))
       .catch(() => {});

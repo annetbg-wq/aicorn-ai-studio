@@ -40,6 +40,32 @@ jobs:
         env:
           MCP_BEARER_TOKEN: ci-test-bearer-token
 
+  rundea-backend:
+    name: Rundea backend image and remote auth
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run --config backend/vitest.config.ts backend/remote-studio-access.test.ts backend/remote-llm-proxy.test.ts
+      - run: docker build -f backend/Dockerfile.rundea -t studio-rundea:ci .
+      - name: Verify container health and fail-closed routes
+        run: |
+          docker run -d --name studio-rundea-ci -p 127.0.0.1:3000:3000 -e AIC_STAGING_HEALTH_ONLY=0 studio-rundea:ci
+          trap 'docker logs studio-rundea-ci; docker rm -f studio-rundea-ci' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/sessions)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/preview/test-build123/compile)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/llm-proxy)" = 401
+          docker exec studio-rundea-ci node preview-workspace/node_modules/vite/bin/vite.js --version
+
   # ── Type check + unit tests ────────────────────────────────────────────────
   test:
     name: TypeScript + Unit Tests
@@ -127,7 +153,7 @@ jobs:
 
   preview-live-canary:
     name: Live Preview Canary
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
 
     steps:
@@ -141,7 +167,7 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             frontend/package-lock.json
-            preview-workspace/package.json
+            preview-workspace/package-lock.json
 
       - name: Install root dependencies
         run: npm ci
@@ -150,7 +176,7 @@ jobs:
         run: npm ci --prefix frontend
 
       - name: Install preview workspace dependencies
-        run: npm install --prefix preview-workspace --no-package-lock
+        run: npm ci --prefix preview-workspace
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium

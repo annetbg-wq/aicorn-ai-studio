@@ -227,6 +227,13 @@ export function registerPreviewBuildRoute(app: express.Express): void {
   app.use('/preview/:buildId', async (req, res, next) => {
     if (!remotePrototypeDurabilityConfigured()) return next();
     try {
+      if (process.env.AIC_REMOTE_STUDIO === '1') {
+        if (!/^[\w-]{8,128}$/.test(req.params.buildId)) return res.status(400).send('Invalid build id');
+        const capability = core.readHostedPreviewCapability(req);
+        if (!capability) return res.status(403).send('Preview access denied');
+        await ensureRemoteOwnershipHydrated(req.params.buildId);
+        if (!core.validatePreviewBuildSession(req.params.buildId, capability)) return res.status(403).send('Preview access denied');
+      }
       await ensureRemoteBuildHydrated(req.params.buildId);
       return next();
     } catch (error) {

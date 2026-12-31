@@ -1,3 +1,4 @@
+import { studioBackendFetch } from './StudioBackend';
 /**
  * ProtoPipeline — clean 6-step generation pipeline.
  *
@@ -7222,7 +7223,7 @@ async function compile(
   if (compileDelta.rejected.length > 0) {
     console.warn(`[ProtoPipeline] compile rejected out-of-scope product delta files: ${compileDelta.rejected.join(', ')}`);
   }
-  const resp = await fetch(`/api/preview/${encodeURIComponent(buildId)}/compile`, {
+  const resp = await studioBackendFetch(`/api/preview/${encodeURIComponent(buildId)}/compile`, {
     method:  'POST',
     headers: { 'Content-Type': 'application/json', 'X-Preview-Session': sessionId },
     body:    JSON.stringify({ files: compileDelta.files, skeletonId, sessionId }),
@@ -7772,7 +7773,7 @@ async function streamCall(input: {
         );
         if (intercepted) return intercepted.text();
 
-        const resp = await fetch('/api/quality/llm-run', {
+        const resp = await studioBackendFetch('/api/quality/llm-run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: cliRequestBody,

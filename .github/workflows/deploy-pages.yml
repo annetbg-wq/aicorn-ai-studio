@@ -39,7 +39,8 @@ jobs:
         run: npm run build
         env:
           GITHUB_PAGES_BASE:      /${{ github.event.repository.name }}/
-          VITE_API_URL:           ${{ vars.VITE_API_URL }}
+          # Canonical hosted Studio API; independent of stale Railway variables.
+          VITE_API_URL:           https://studio-backend.bachopus.com
           VITE_SUPABASE_URL:      ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
 

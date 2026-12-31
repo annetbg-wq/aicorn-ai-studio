@@ -1,3 +1,4 @@
+import { studioBackendUrl } from './StudioBackend';
 const PREVIEW_SESSION_STORAGE_KEY = 'AIC_PREVIEW_SESSION_ID';
 
 let inMemoryPreviewSessionToken: string | null = null;
@@ -65,6 +66,11 @@ export function getPreviewSessionToken(): string {
 
 export function appendPreviewSessionToUrl(url: string): string {
   if (!url) return url;
+  if (import.meta.env.VITE_API_URL && url.startsWith('/preview/')) url = studioBackendUrl(url);
+  // Never attach preview credentials to a non-Studio destination.
+  if (import.meta.env.VITE_API_URL) {
+    try { studioBackendUrl(url); } catch { return url; }
+  }
 
   const baseUrl = typeof window !== 'undefined'
     ? window.location.origin

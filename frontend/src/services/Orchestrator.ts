@@ -1,3 +1,4 @@
+import { studioBackendFetch } from './StudioBackend';
 /**
  * Orchestrator.ts — v11 Economic Intelligence Layer
  *
@@ -1751,7 +1752,7 @@ Rules:
       ? `[System]\n${systemParts}\n\n${userParts}`
       : userParts;
 
-    const resp = await fetch(endpoint, {
+    const resp = await studioBackendFetch(endpoint, {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify({ message, model: model || 'claude-sonnet-4-6' }),

@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import dotenv from 'dotenv';
 import express from 'express';
+import { remoteStudioAccess } from './remote-studio-access';
+import { registerRemoteLlmProxy } from './remote-llm-proxy';
 import { execSync, spawn, spawnSync } from 'child_process';
 import { registerPreviewBuildRoute, registerPreviewCompileRoute, registerPreviewStatusRoute, runCompileJob } from './preview-manager';
 import { inspectLivePreviewWorkspace } from './quality-runtime';
@@ -63,17 +65,35 @@ app.set('trust proxy', true);
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 const HOST = process.env.HOST ?? '127.0.0.1';
 
+// The Rundea image starts closed; only opt into operator mode after CI and runtime checks.
+if (process.env.AIC_STAGING_HEALTH_ONLY === '1') {
+  app.use((req, res, next) => {
+    if (['GET', 'HEAD'].includes(req.method) && ['/health', '/api/health', '/api/prototype_durability/health'].includes(req.path)) return next();
+    res.status(403).json({ error: 'Infrastructure health-only staging mode' });
+  });
+}
+
 app.use((req, res, next) => {
   if (!applyCorsHeaders(req, res)) return;
   if (req.method === 'OPTIONS') { res.sendStatus(200); return; }
   next();
 });
 
+app.use(remoteStudioAccess());
+
 registerPreviewBuildRoute(app);
 registerPreviewCompileRoute(app);
 registerPreviewStatusRoute(app);
 
 app.use(express.json({ limit: '10mb' }));
+registerRemoteLlmProxy(app);
+app.param('sessionId', (_req, res, next, id) => {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
+    res.status(400).json({ error: 'Invalid session id' });
+    return;
+  }
+  next();
+});
 
 const SESSIONS_DIR    = path.join(process.cwd(), 'backend', 'sessions');
 const MODE_FILE       = path.join(process.cwd(), 'backend', 'mode.json');
@@ -1184,6 +1204,9 @@ app.post('/chat', async (req, res) => {
       return res.status(400).json({ error: 'message is required' });
     }
 
+    if (incomingSessionId !== undefined && (typeof incomingSessionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(incomingSessionId))) {
+      return res.status(400).json({ error: 'Invalid session id' });
+    }
     const resolvedSessionId = incomingSessionId || makeSessionId();
     let backgroundJob: BackgroundSummaryJob | null = null;
 
