@@ -153,7 +153,7 @@ jobs:
 
   preview-live-canary:
     name: Live Preview Canary
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
 
     steps:
