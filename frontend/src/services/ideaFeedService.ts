@@ -1,3 +1,4 @@
+import { studioBackendFetch } from './StudioBackend';
 import { ConfigService } from './ConfigService';
 import { GeminiService } from './GeminiService';
 import { Orchestrator } from './Orchestrator';
@@ -508,7 +509,7 @@ export async function runIdeaModelPrompt(
 ): Promise<string> {
   let devAgentProvider = getLocalDevAgentProvider();
   try {
-    const modeResp = await fetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/dev-agent-mode`);
+    const modeResp = await studioBackendFetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/dev-agent-mode`);
     if (modeResp.ok) {
       devAgentProvider = syncLocalDevAgentMode(await modeResp.json());
     }
@@ -525,7 +526,7 @@ export async function runIdeaModelPrompt(
     const bridgeTimeoutMs = 180_000;
     const bridgeTimer = window.setTimeout(() => bridgeCtrl.abort(), bridgeTimeoutMs);
     try {
-      const bridgeResp = await fetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/chat`, {
+      const bridgeResp = await studioBackendFetch(`${import.meta.env.VITE_API_URL || 'http://127.0.0.1:3000'}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: bridgeCtrl.signal,
@@ -2704,7 +2705,7 @@ async function saveTrendTopicsToArchive(model: TrendNichesModel): Promise<void> 
 
   try {
     const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://127.0.0.1:3000';
-    await fetch(`${apiUrl}/trend-archive`, {
+    await studioBackendFetch(`${apiUrl}/trend-archive`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -2717,7 +2718,7 @@ async function saveTrendTopicsToArchive(model: TrendNichesModel): Promise<void> 
 export async function fetchTrendArchive(): Promise<TrendArchiveEntry[]> {
   try {
     const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://127.0.0.1:3000';
-    const res = await fetch(`${apiUrl}/trend-archive`);
+    const res = await studioBackendFetch(`${apiUrl}/trend-archive`);
     if (!res.ok) return [];
     const data: unknown = await res.json();
     return Array.isArray(data) ? (data as TrendArchiveEntry[]) : [];
