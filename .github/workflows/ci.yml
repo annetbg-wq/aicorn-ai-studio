@@ -50,7 +50,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx vitest run --config backend/vitest.config.ts backend/remote-studio-access.test.ts
+      - run: npx vitest run --config backend/vitest.config.ts backend/remote-studio-access.test.ts backend/remote-llm-proxy.test.ts
       - run: docker build -f backend/Dockerfile.rundea -t studio-rundea:ci .
       - name: Verify container health and fail-closed routes
         run: |
@@ -63,6 +63,7 @@ jobs:
           curl -fsS http://127.0.0.1:3000/health
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/sessions)" = 401
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/preview/test-build123/compile)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/llm-proxy)" = 401
           docker exec studio-rundea-ci node preview-workspace/node_modules/vite/bin/vite.js --version
 
   # ── Type check + unit tests ────────────────────────────────────────────────

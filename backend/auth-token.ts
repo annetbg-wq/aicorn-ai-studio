@@ -2,6 +2,7 @@ import 'dotenv/config';
 import dotenv from 'dotenv';
 import express from 'express';
 import { remoteStudioAccess } from './remote-studio-access';
+import { registerRemoteLlmProxy } from './remote-llm-proxy';
 import { execSync, spawn, spawnSync } from 'child_process';
 import { registerPreviewBuildRoute, registerPreviewCompileRoute, registerPreviewStatusRoute, runCompileJob } from './preview-manager';
 import { inspectLivePreviewWorkspace } from './quality-runtime';
@@ -85,6 +86,7 @@ registerPreviewCompileRoute(app);
 registerPreviewStatusRoute(app);
 
 app.use(express.json({ limit: '10mb' }));
+registerRemoteLlmProxy(app);
 app.param('sessionId', (_req, res, next, id) => {
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
     res.status(400).json({ error: 'Invalid session id' });
