@@ -15,6 +15,12 @@ export function permittedURL(raw) {
   return url.protocol === 'http:' && url.hostname === '127.0.0.1' &&
     ['5183', '3000'].includes(url.port);
 }
+export function matchesPreviewURL(raw, buildId) {
+  if (!raw || !BUILD_ID.test(buildId)) return false;
+  const url = new URL(raw, STUDIO);
+  return permittedURL(url.href) &&
+    (url.pathname === '/preview/' + buildId || url.pathname.startsWith('/preview/' + buildId + '/'));
+}
 export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDebug, verifyPreview, idleTimeoutMs = 0 } = {}) {
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({
@@ -160,14 +166,13 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDe
             rootChildCount: root.children.length,
             textLength: root.textContent?.trim().length ?? 0,
           }), undefined, { timeout: 1500 }).catch(() => null);
-          if (stepCount > 0 && view?.rootChildCount > 0 && previewURL?.origin === STUDIO &&
-              (previewURL.pathname === '/preview/' + buildId || previewURL.pathname.startsWith('/preview/' + buildId + '/'))) {
+          if (stepCount > 0 && view?.rootChildCount > 0 && matchesPreviewURL(src, buildId)) {
             if (verifyPreview) await verifyPreview(frame);
             return { buildId, backendStatus: 'ready', rootChildCount: view.rootChildCount,
               textLength: view.textLength, ownershipReleased: true };
           }
           if (onDebug) onDebug('Final proof pending: ' + JSON.stringify({ hasIframeRoot: !!view?.rootChildCount,
-            frameMatches: previewURL?.pathname.startsWith('/preview/' + buildId), ownershipReleased, finalReady }));
+            frameMatches: matchesPreviewURL(src, buildId), previewOrigin: previewURL?.origin, previewPath: previewURL?.pathname, stepCount, ownershipReleased, finalReady }));
         }
       }
       await delay(1500, undefined, { signal });
