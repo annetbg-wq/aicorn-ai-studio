@@ -1,0 +1,17 @@
+# Separate development-only worker; never include Supabase or personal credentials.
+FROM node:22-bookworm-slim
+WORKDIR /app
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+RUN chown node:node /app
+COPY --chown=node:node package.json package-lock.json ./
+USER node
+RUN npm ci --no-audit --no-fund && npm cache clean --force
+USER root
+RUN node node_modules/playwright/cli.js install --with-deps chromium && rm -rf /var/lib/apt/lists/*
+COPY --chown=node:node . .
+USER node
+RUN npm ci --prefix frontend --no-audit --no-fund && npm ci --prefix preview-workspace --no-audit --no-fund && npm cache clean --force
+RUN VITE_PLAYWRIGHT_TEST=1 VITE_DIAGNOSTIC_RUNNER=1 VITE_SUPABASE_URL=http://127.0.0.1:59999 VITE_SUPABASE_ANON_KEY=runner-placeholder VITE_OPENROUTER_API_KEY=runner-intercept-only npm run build --prefix frontend
+ENV PORT=8788
+EXPOSE 8788
+CMD ["node", "diagnostic-runner/worker.mjs"]

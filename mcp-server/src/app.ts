@@ -1,4 +1,5 @@
 import express from 'express';
+import { diagnosticRunnerRouter, runnerConfigured, runnerOnline } from './diagnosticRunner.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { capabilityMatrix, env, repoSlug, resolvePublicBaseUrl } from './env.js';
@@ -59,12 +60,13 @@ export function createApp(): express.Express {
       publicBaseUrlSource: info.source,
       ...(info.warning ? { publicBaseUrlWarning: info.warning } : {}),
       backendHealthUrl: env.BACKEND_HEALTH_URL,
-      capabilities: capabilityMatrix(),
+      capabilities: { ...capabilityMatrix(), diagnosticRunner: runnerConfigured(), diagnosticRunnerOnline: runnerOnline() },
       commit: env.DEPLOY_GIT_COMMIT ?? null,
       service: env.DEPLOY_SERVICE_NAME ?? null,
     });
   });
 
+  app.use('/internal/diagnostic-runner', diagnosticRunnerRouter());
   app.use(oauthRouter());
 
   async function handleMcpRequest(req: express.Request, res: express.Response): Promise<void> {

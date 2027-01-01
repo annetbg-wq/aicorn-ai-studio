@@ -384,6 +384,12 @@ export function analyzeOutputTruth(input: OutputTruthInput): OutputTruthResult {
     Object.entries(input.files).map(([path, content]) => [normalizeProjectPath(path), content]),
   );
   const skeletonId = asSkeletonId(input.skeletonId);
+  // The landing manifest owns its single-page shell and permits exactly three product slots.
+  // Only a single-route landing gets its manifest-specific structural thresholds.
+  const singleRouteLanding = skeletonId === 'landing-page' && (input.routeCount ?? 1) <= 1;
+  const requiredOutputClasses = singleRouteLanding
+    ? REQUIRED_OUTPUT_STRUCTURE_CLASSES.filter(id => id !== 'pages-routes' && id !== 'hooks-state')
+    : REQUIRED_OUTPUT_STRUCTURE_CLASSES;
   const previewEntryFile = input.previewEntryFile ? normalizeProjectPath(input.previewEntryFile) : null;
   const changedPaths = (input.changedPaths ?? Object.keys(files))
     .map(normalizeProjectPath)
@@ -398,8 +404,9 @@ export function analyzeOutputTruth(input: OutputTruthInput): OutputTruthResult {
   const skeletonBackedPaths = allPaths.filter((path) => hasSkeletonBackedPath(path, skeletonPatterns));
   const modifiedExistingFiles = uniqueChangedPaths.filter((path) => hasSkeletonBackedPath(path, skeletonPatterns));
   const newFiles = uniqueChangedPaths.filter((path) => !hasSkeletonBackedPath(path, skeletonPatterns));
-  const meaningfulOutputFiles = allPaths.filter((path) => isMeaningfulFile(path, files[path] ?? ''));
-  const meaningfulChangedFiles = uniqueChangedPaths.filter((path) => isMeaningfulFile(path, files[path] ?? ''));
+  const isMeaningfulProduct = (path: string) => (!singleRouteLanding || !/^src\/docs\/architect\//.test(path)) && isMeaningfulFile(path, files[path] ?? '');
+  const meaningfulOutputFiles = allPaths.filter(isMeaningfulProduct);
+  const meaningfulChangedFiles = uniqueChangedPaths.filter(isMeaningfulProduct);
   const meaningfulSupportFiles = meaningfulChangedFiles.filter((path) => !isPageLikePath(path));
   const meaningfulPageFiles = meaningfulChangedFiles.filter((path) => isPageLikePath(path));
   const interactiveFiles = uniqueChangedPaths.filter((path) => INTERACTION_SIGNAL_PATTERN.test(files[path] ?? ''));
@@ -423,7 +430,7 @@ export function analyzeOutputTruth(input: OutputTruthInput): OutputTruthResult {
       .filter((id) => id !== 'feature-modules'),
   ) as OutputStructureClassId[];
   const minMeaningfulChangedFiles = input.minMeaningfulChangedFiles ?? (
-    skeletonId
+    singleRouteLanding ? skeletonProductSlots.length : skeletonId
       ? Math.max(4, Math.min(6, Math.ceil(skeletonProductSlots.length * 0.4)))
       : 3
   );
@@ -453,7 +460,7 @@ export function analyzeOutputTruth(input: OutputTruthInput): OutputTruthResult {
       keyPaths: bucketDeltaPaths.length > 0 ? bucketDeltaPaths.slice(0, 4) : bucketAllPaths.slice(0, 4),
     };
   });
-  const missingOutputClasses = REQUIRED_OUTPUT_STRUCTURE_CLASSES.filter((id) =>
+  const missingOutputClasses = requiredOutputClasses.filter((id) =>
     !(buckets.find((bucket) => bucket.id === id)?.totalCount),
   );
   const missingDeltaClasses = requiredDeltaClasses.filter((id) =>
@@ -512,7 +519,7 @@ export function analyzeOutputTruth(input: OutputTruthInput): OutputTruthResult {
     minMeaningfulChangedFiles,
     minMeaningfulPageFiles,
     minDeltaCategoryCoverage,
-    requiredOutputClasses: REQUIRED_OUTPUT_STRUCTURE_CLASSES,
+    requiredOutputClasses,
     requiredDeltaClasses,
     missingOutputClasses,
     missingDeltaClasses,

@@ -46,15 +46,34 @@ function redactHeaders(headers: Record<string, string>): Record<string, string> 
   return clone;
 }
 
+function isHeadlessRunner(): boolean {
+  return import.meta.env.VITE_DIAGNOSTIC_RUNNER === '1' && window.location.hostname === '127.0.0.1';
+}
+
+async function runnerRelay(path: string, payload: Record<string, unknown>) {
+  const response = await fetch('/__aic_runner/' + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error('[DiagnosticIntercept] Headless runner relay failed.');
+  return response.json();
+}
+
 async function registerPendingStep(
   runId: string,
   endpoint: string,
   headers: Record<string, string>,
   body: string,
   stepName: string,
+  stream = false,
 ): Promise<string> {
   let parsedBody: unknown = body;
   try { parsedBody = JSON.parse(body); } catch { /* keep raw string */ }
+
+  if (isHeadlessRunner()) {
+    const { stepId } = await runnerRelay('step', { runId, stepName, endpoint: new URL(endpoint).origin + new URL(endpoint).pathname, body: parsedBody && typeof parsedBody === 'object' ? { ...parsedBody, stream } : parsedBody });
+    if (typeof stepId !== 'string') throw new Error('[DiagnosticIntercept] Missing runner step ID.');
+    return stepId;
+  }
 
   const { count } = await supabase
     .from('diagnostic_run_steps')
@@ -86,6 +105,14 @@ async function waitForResolution(runId: string, stepId: string): Promise<string>
 
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
+
+    if (isHeadlessRunner()) {
+      const state = await runnerRelay('state', { runId, stepId });
+      if (state.status !== 'running') throw new Error('[DiagnosticIntercept] Headless run is no longer active.');
+      if (state.stepStatus === 'resolved' && state.result != null) return typeof state.result === 'string' ? state.result : JSON.stringify(state.result);
+      // A rejected proposal can be corrected via MCP without aborting the browser.
+      continue;
+    }
 
     const { data: run } = await supabase
       .from('diagnostic_runs')
@@ -146,10 +173,18 @@ export async function interceptForDiagnosticRunStream(
   const runId = activeDiagnosticRunId();
   if (!runId) return null;
 
-  const stepId = await registerPendingStep(runId, endpoint, headers, body, stepName);
+  const stepId = await registerPendingStep(runId, endpoint, headers, body, stepName, true);
   const text = await waitForResolution(runId, stepId);
 
-  const sse = `data: ${text}\n\ndata: [DONE]\n\n`;
+  let responseChunk = text;
+  if (isHeadlessRunner()) {
+    const chunk = JSON.parse(text);
+    if (Array.isArray(chunk.choices)) chunk.choices = chunk.choices.map((choice: Record<string, unknown>) => ({
+      ...choice, finish_reason: choice.finish_reason ?? 'stop',
+    }));
+    responseChunk = JSON.stringify(chunk);
+  }
+  const sse = `data: ${responseChunk}\n\ndata: [DONE]\n\n`;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(new TextEncoder().encode(sse));

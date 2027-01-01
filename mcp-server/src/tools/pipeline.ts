@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { supabaseAdmin } from '../lib/supabase.js';
 import { readFileAtRef } from '../lib/gitRepo.js';
+import { EXECUTION, runnerOnline, runnerSchemaReady } from '../diagnosticRunner.js';
 
 function text(payload: unknown) {
   return { content: [{ type: 'text' as const, text: typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2) }] };
@@ -25,6 +26,20 @@ async function loadSteps(runId: string) {
     .order('step_index', { ascending: true });
   if (error) throw new Error(error.message);
   return data ?? [];
+}
+
+// Both the explicit tool and the opt-in compatibility label use the same
+// guarded queue path. Existing manual diagnostic labels remain unchanged.
+async function enqueueHeadless(prompt: string, mode: 'interactive', label?: string) {
+  if (!runnerOnline()) return fail('Headless diagnostic runner is not online. No run was queued.');
+  if (!await runnerSchemaReady()) return fail('Headless diagnostic schema is not installed.');
+  const { data, error } = await supabaseAdmin().from('diagnostic_runs')
+    .insert({ status: 'created', created_by: 'mcp', label: label ?? null,
+      metadata: { execution: EXECUTION, prompt, mode } })
+    .select('id,status,label,created_at').single();
+  if (error?.code === '23505') return fail('Another headless diagnostic run is active. Stop it or wait for completion.');
+  if (error) return fail('Unable to queue diagnostic run.');
+  return text(data);
 }
 
 export function registerPipelineTools(server: McpServer): void {
@@ -84,16 +99,38 @@ export function registerPipelineTools(server: McpServer): void {
   // ── Diagnostic run lifecycle ──────────────────────────────────────────────
 
   server.registerTool(
+    'pipeline_start_diagnostic_run',
+    {
+      title: 'Start a headless Studio diagnostic run',
+      description: 'Queues a real Studio browser generation on the isolated runner. No personal login or browser activation is required. Use pipeline_get_next_step, submit, validate and continue to supply LLM responses; get_run_state reports final preview proof. Only one run at a time.',
+      inputSchema: {
+        prompt: z.string().trim().min(1).max(12000),
+        mode: z.enum(['interactive']).default('interactive'),
+        label: z.string().trim().max(120).optional(),
+      },
+    },
+    async ({ prompt, mode, label }) => {
+      return enqueueHeadless(prompt, mode, label);
+    },
+  );
+
+  server.registerTool(
     'pipeline_create_diagnostic_run',
     {
       title: 'Create an empty diagnostic run',
       description:
         'Creates a new diagnostic run record. This alone does not start any generation — a browser session pointed at ' +
         'this run (sessionStorage AIC_DIAGNOSTIC_RUN_ID = this id) and driven through the Studio UI is what actually ' +
-        'produces steps, pausing before each LLM call for this MCP to drive interactively.',
+        'produces steps, pausing before each LLM call for this MCP to drive interactively. ' +
+        'For cached MCP clients only, an explicit label beginning headless: followed by the generation prompt queues the isolated runner instead.',
       inputSchema: { label: z.string().optional() },
     },
     async ({ label }) => {
+      if (label?.startsWith('headless:')) {
+        const prompt = label.slice('headless:'.length).trim();
+        if (!prompt || prompt.length > 12000) return fail('Headless prompt must contain 1–12000 characters.');
+        return enqueueHeadless(prompt, 'interactive', 'MCP compatibility run');
+      }
       const { data, error } = await supabaseAdmin()
         .from('diagnostic_runs')
         .insert({ label: label ?? null, status: 'created', created_by: 'mcp' })
@@ -114,7 +151,8 @@ export function registerPipelineTools(server: McpServer): void {
     async ({ runId }) => {
       const [run, steps] = await Promise.all([loadRun(runId), loadSteps(runId)]);
       if (!run) return fail(`No diagnostic run with id ${runId}`);
-      return text({ run, steps });
+      const { lease: _lease, ...metadata } = run.metadata ?? {};
+      return text({ run: { ...run, metadata }, steps });
     },
   );
 
@@ -153,19 +191,22 @@ export function registerPipelineTools(server: McpServer): void {
       inputSchema: {
         runId: z.string(),
         stepId: z.string(),
-        result: z.string().describe('The exact text/JSON the real LLM response body would have contained'),
+        result: z.string().max(2_000_000).describe('The exact text/JSON the real LLM response body would have contained'),
       },
     },
     async ({ runId, stepId, result }) => {
+      const run = await loadRun(runId);
+      if (!run || !['created', 'running', 'paused'].includes(run.status)) return fail('Run is not active.');
       const { data, error } = await supabaseAdmin()
         .from('diagnostic_run_steps')
         .update({ proposed_result: result, status: 'proposed', updated_at: new Date().toISOString() })
         .eq('id', stepId)
         .eq('run_id', runId)
+        .in('status', ['pending', 'proposed', 'rejected'])
         .select('*')
         .maybeSingle();
       if (error) return fail(error.message);
-      if (!data) return fail('No such step on this run.');
+      if (!data) return fail('No writable step on this run.');
       return text(data);
     },
   );
@@ -202,16 +243,23 @@ export function registerPipelineTools(server: McpServer): void {
         issues.push('Result is not valid JSON — the LLM proxy response body must parse as JSON.');
       }
 
+      if ((await loadRun(runId))?.metadata?.execution === EXECUTION) {
+        const choices = parsed && typeof parsed === 'object' ? (parsed as { choices?: unknown[] }).choices : null;
+        const choice = Array.isArray(choices) ? choices[0] as { message?: { content?: unknown }; delta?: { content?: unknown } } | undefined : undefined;
+        const content = (step.request_body?.stream === true ? choice?.delta : choice?.message)?.content;
+        if (typeof content !== 'string' || !content.trim()) {
+          issues.push('Expected non-empty choices[0].' + (step.request_body?.stream === true ? 'delta' : 'message') + '.content.');
+        }
+      }
       const validation = { ok: issues.length === 0, issues, checkedAt: new Date().toISOString() };
       const nextStatus = issues.length === 0 ? 'validated' : 'rejected';
       const { data: updated, error: updateError } = await supabaseAdmin()
         .from('diagnostic_run_steps')
         .update({ validation, status: nextStatus, error: issues.length ? issues.join('; ') : null, updated_at: new Date().toISOString() })
-        .eq('id', stepId)
+        .eq('id', stepId).eq('run_id', runId).eq('status', 'proposed')
         .select('*')
         .single();
       if (updateError) return fail(updateError.message);
-      void parsed;
       return text(updated);
     },
   );
@@ -237,18 +285,20 @@ export function registerPipelineTools(server: McpServer): void {
       if (!step) return fail('No such step on this run.');
       if (step.status !== 'validated') return fail(`Step is "${step.status}", expected "validated". Run pipeline_validate_step_result first.`);
 
-      const [{ error: stepErr }, { error: runErr }] = await Promise.all([
-        supabaseAdmin()
-          .from('diagnostic_run_steps')
-          .update({ resolved_result: step.proposed_result, status: 'resolved', updated_at: new Date().toISOString() })
-          .eq('id', stepId),
-        supabaseAdmin()
-          .from('diagnostic_runs')
+      const run = await loadRun(runId);
+      if (!run || !['created', 'running', 'paused'].includes(run.status)) return fail('Run is not active.');
+      // For a leased headless job only the worker owns the run lifecycle.
+      // Never resurrect a stopped or completed run.
+      if (run.metadata?.execution !== EXECUTION) {
+        const { data, error: runErr } = await supabaseAdmin().from('diagnostic_runs')
           .update({ status: 'running', updated_at: new Date().toISOString() })
-          .eq('id', runId),
-      ]);
-      if (stepErr) return fail(stepErr.message);
-      if (runErr) return fail(runErr.message);
+          .eq('id', runId).in('status', ['created', 'running', 'paused']).select('id').maybeSingle();
+        if (runErr || !data) return fail('Run is no longer active.');
+      } else if (run.status !== 'running') return fail('Runner has not claimed this run.');
+      const { data: resolved, error: stepErr } = await supabaseAdmin().from('diagnostic_run_steps')
+        .update({ resolved_result: step.proposed_result, status: 'resolved', updated_at: new Date().toISOString() })
+        .eq('id', stepId).eq('run_id', runId).eq('status', 'validated').select('id').maybeSingle();
+      if (stepErr || !resolved) return fail('Step is no longer validated.');
       return text({ ok: true, stepId, runId, status: 'resolved' });
     },
   );
@@ -264,12 +314,13 @@ export function registerPipelineTools(server: McpServer): void {
       const { data, error } = await supabaseAdmin()
         .from('diagnostic_runs')
         .update({ status: 'stopped', updated_at: new Date().toISOString() })
-        .eq('id', runId)
+        .eq('id', runId).in('status', ['created', 'running', 'paused'])
         .select('*')
         .maybeSingle();
       if (error) return fail(error.message);
       if (!data) return fail(`No diagnostic run with id ${runId}`);
-      return text(data);
+      const { lease: _lease, ...metadata } = data.metadata ?? {};
+      return text({ ...data, metadata });
     },
   );
 
