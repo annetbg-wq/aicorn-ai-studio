@@ -45,7 +45,7 @@ try {
       const count = frame.locator('[data-testid="count-value"]');
       assert.equal((await count.innerText()).trim(), '0');
       await frame.getByRole('button', { name: 'Increment', exact: true }).click({ timeout: 5000 });
-      assert.equal((await count.innerText()).trim(), '1');
+      await frame.locator('[data-testid="count-value"]').filter({ hasText: /^1$/ }).waitFor({ state: 'visible', timeout: 5000 });
     } });
   assert(steps.size > 0);
   assert.equal(proof.backendStatus, 'ready');

@@ -151,15 +151,18 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDe
         if (status && status !== lastProgress) { lastProgress = status; onProgress('build_' + status); }
         const iframe = page.locator('[data-testid="preview-iframe"]').last();
         if (status === 'ready' && finalReady && ownershipReleased && (!promotedRevision || promotedRevision === buildId) && await iframe.isVisible().catch(() => false)) {
-          const view = await iframe.evaluate(node => {
-            const root = node.contentDocument?.getElementById('root');
-            return { src: node.getAttribute('src'), rootChildCount: root?.children.length ?? 0,
-              textLength: root?.textContent?.trim().length ?? 0 };
-          }).catch(() => null);
-          const previewURL = view?.src ? new URL(view.src, STUDIO) : null;
+          // The preview iframe is sandboxed. The parent document may not read
+          // contentDocument; use the browser automation's frame context instead.
+          const src = await iframe.getAttribute('src').catch(() => null);
+          const previewURL = src ? new URL(src, STUDIO) : null;
+          const frame = page.frameLocator('[data-testid="preview-iframe"]').last();
+          const view = await frame.locator('#root').evaluate(root => ({
+            rootChildCount: root.children.length,
+            textLength: root.textContent?.trim().length ?? 0,
+          }), undefined, { timeout: 1500 }).catch(() => null);
           if (stepCount > 0 && view?.rootChildCount > 0 && previewURL?.origin === STUDIO &&
               (previewURL.pathname === '/preview/' + buildId || previewURL.pathname.startsWith('/preview/' + buildId + '/'))) {
-            if (verifyPreview) await verifyPreview(page.frameLocator('[data-testid="preview-iframe"]'));
+            if (verifyPreview) await verifyPreview(frame);
             return { buildId, backendStatus: 'ready', rootChildCount: view.rootChildCount,
               textLength: view.textLength, ownershipReleased: true };
           }

@@ -28,6 +28,20 @@ async function loadSteps(runId: string) {
   return data ?? [];
 }
 
+// Both the explicit tool and the opt-in compatibility label use the same
+// guarded queue path. Existing manual diagnostic labels remain unchanged.
+async function enqueueHeadless(prompt: string, mode: 'interactive', label?: string) {
+  if (!runnerOnline()) return fail('Headless diagnostic runner is not online. No run was queued.');
+  if (!await runnerSchemaReady()) return fail('Headless diagnostic schema is not installed.');
+  const { data, error } = await supabaseAdmin().from('diagnostic_runs')
+    .insert({ status: 'created', created_by: 'mcp', label: label ?? null,
+      metadata: { execution: EXECUTION, prompt, mode } })
+    .select('id,status,label,created_at').single();
+  if (error?.code === '23505') return fail('Another headless diagnostic run is active. Stop it or wait for completion.');
+  if (error) return fail('Unable to queue diagnostic run.');
+  return text(data);
+}
+
 export function registerPipelineTools(server: McpServer): void {
   // ── Static introspection (read-only, no diagnostic run needed) ───────────
 
@@ -96,15 +110,7 @@ export function registerPipelineTools(server: McpServer): void {
       },
     },
     async ({ prompt, mode, label }) => {
-      if (!runnerOnline()) return fail('Headless diagnostic runner is not online. No run was queued.');
-      if (!await runnerSchemaReady()) return fail('Headless diagnostic schema is not installed.');
-      const { data, error } = await supabaseAdmin().from('diagnostic_runs')
-        .insert({ status: 'created', created_by: 'mcp', label: label ?? null,
-          metadata: { execution: EXECUTION, prompt, mode } })
-        .select('id,status,label,created_at').single();
-      if (error?.code === '23505') return fail('Another headless diagnostic run is active. Stop it or wait for completion.');
-      if (error) return fail('Unable to queue diagnostic run.');
-      return text(data);
+      return enqueueHeadless(prompt, mode, label);
     },
   );
 
@@ -115,10 +121,16 @@ export function registerPipelineTools(server: McpServer): void {
       description:
         'Creates a new diagnostic run record. This alone does not start any generation — a browser session pointed at ' +
         'this run (sessionStorage AIC_DIAGNOSTIC_RUN_ID = this id) and driven through the Studio UI is what actually ' +
-        'produces steps, pausing before each LLM call for this MCP to drive interactively.',
+        'produces steps, pausing before each LLM call for this MCP to drive interactively. ' +
+        'For cached MCP clients only, an explicit label beginning headless: followed by the generation prompt queues the isolated runner instead.',
       inputSchema: { label: z.string().optional() },
     },
     async ({ label }) => {
+      if (label?.startsWith('headless:')) {
+        const prompt = label.slice('headless:'.length).trim();
+        if (!prompt || prompt.length > 12000) return fail('Headless prompt must contain 1–12000 characters.');
+        return enqueueHeadless(prompt, 'interactive', 'MCP compatibility run');
+      }
       const { data, error } = await supabaseAdmin()
         .from('diagnostic_runs')
         .insert({ label: label ?? null, status: 'created', created_by: 'mcp' })

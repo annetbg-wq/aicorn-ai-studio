@@ -24,7 +24,9 @@ Deployment gates:
    requests are loopback-only. This is a trusted operator diagnostic tool,
    not a multi-tenant arbitrary code sandbox.
 5. Verify MCP /health diagnosticRunnerOnline=true. Refresh the tool catalog if
-   the new tool is absent. Call pipeline_start_diagnostic_run with prompt and
+   the new tool is absent; legacy cached clients can use
+   pipeline_create_diagnostic_run with an explicit "headless: <prompt>" label.
+   Call pipeline_start_diagnostic_run with prompt and
    mode=interactive. Poll pipeline_get_next_step, submit and validate an
    OpenAI-compatible response, continue, repeat, then inspect get_run_state.
    A stopped run stays stopped, expired leases fail rather than replay.
