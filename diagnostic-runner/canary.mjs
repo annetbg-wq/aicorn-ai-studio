@@ -7,7 +7,7 @@ import { startLocalServices } from './local-services.mjs';
 import fixtures from '../e2e/live-canary-fixtures.cjs';
 const local = await startLocalServices();
 const controller = new AbortController();
-const timeout = setTimeout(() => controller.abort(), 8 * 60_000);
+const timeout = setTimeout(() => controller.abort(), 3 * 60_000);
 const steps = new Map();
 try {
   const job = { runId: randomUUID(), lease: randomUUID(), prompt: 'landing page for a simple counter product' };
@@ -20,7 +20,7 @@ try {
       const stream = Boolean(input.body.stream);
       const content = fixtures.responseTextForLLM(toText(messages[0]?.content), toText(messages.at(-1)?.content), stream);
       steps.set(input.stepId, JSON.stringify({ choices: [stream ? { delta: { content } } : { message: { content } }] }));
-      console.log('Intercepted', input.stepName);
+      console.log('Intercepted', input.stepName, 'stream=', stream, 'system=', toText(messages[0]?.content).slice(0, 180), 'result chars=', content.length);
       return { stepId: input.stepId };
     }
     if (path === 'state') {
@@ -29,7 +29,7 @@ try {
     }
     throw new Error('unexpected operation');
   };
-  const proof = await runBrowser(job, rpc, { signal: controller.signal, onProgress: console.log });
+  const proof = await runBrowser(job, rpc, { signal: controller.signal, onProgress: console.log, onDebug: console.log, idleTimeoutMs: 45_000 });
   assert(steps.size > 0);
   assert.equal(proof.backendStatus, 'ready');
   assert(proof.rootChildCount > 0);

@@ -15,7 +15,7 @@ export function permittedURL(raw) {
   return url.protocol === 'http:' && url.hostname === '127.0.0.1' &&
     ['5183', '3000'].includes(url.port);
 }
-export async function runBrowser(job, rpc, { signal, onProgress = () => {} } = {}) {
+export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDebug, idleTimeoutMs = 0 } = {}) {
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({
     headless: true, env: safeChildEnvironment(), args: ['--disable-dev-shm-usage'],
@@ -32,7 +32,16 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {} } = {
     let buildId = null;
     let ownershipReleased = false;
     let terminalCompileFailure = false;
+    let lastStepAt = Date.now();
+    if (onDebug) {
+      page.on('pageerror', error => onDebug('pageerror: ' + error.message));
+      page.on('requestfailed', request => {
+        const url = new URL(request.url());
+        if (permittedURL(url.href)) onDebug('requestfailed: ' + url.pathname + ' ' + request.failure()?.errorText);
+      });
+    }
     page.on('console', async msg => {
+      if (onDebug && /\[|error|fail|build|preview/i.test(msg.text())) onDebug('console: ' + msg.text().slice(0, 800));
       if (!msg.text().includes('[preview-timeline]')) return;
       const values = await Promise.all(msg.args().map(arg => arg.jsonValue().catch(() => null)));
       const line = values.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join(' ');
@@ -56,6 +65,7 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {} } = {
           if (body.runId !== job.runId) { await route.fulfill({ status: 403, body: '{}' }); return; }
           const lease = { runId: job.runId, lease: job.lease };
           if (url.pathname === '/__aic_runner/step') {
+            lastStepAt = Date.now();
             if (++stepCount > 100) throw new Error('step limit');
             const stepId = randomUUID();
             const endpoint = new URL(body.endpoint);
@@ -95,6 +105,13 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {} } = {
     const textarea = page.locator('textarea').first();
     await textarea.fill(job.prompt);
     await textarea.press('Enter');
+    // Only use the same send-button fallback as the existing canary if the
+    // original text is still in the editor; never submit a consumed prompt twice.
+    await delay(500, undefined, { signal });
+    if (await textarea.inputValue().catch(() => '') === job.prompt) {
+      const button = textarea.locator('xpath=following-sibling::button[not(@disabled) and not(@title="Stop generation")]').first();
+      if (await button.isVisible().catch(() => false)) await button.click({ force: true, timeout: 3000 });
+    }
     onProgress('prompt_sent');
     // Do not submit the same prompt twice; only confirm visible generation cards.
     const deadline = Date.now() + 19 * 60_000;
@@ -106,6 +123,10 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {} } = {
         const btn = page.locator(selector).last();
         if (await btn.isVisible().catch(() => false)) await btn.click({ timeout: 3_000 }).catch(() => {});
       }
+      if (idleTimeoutMs && !buildId && Date.now() - lastStepAt > idleTimeoutMs) {
+        onDebug?.('No build event after last LLM step. UI: ' + (await page.locator('body').innerText().catch(() => '')).slice(-6000));
+        throw new Error('no_compile_after_steps');
+      }
       if (terminalCompileFailure) throw new Error('compile_failed');
       const body = await page.locator('body').innerText({ timeout: 2000 }).catch(() => '');
       if (body.includes('Open Settings') && body.includes('Agent Models')) throw new Error('browser_failed');
@@ -114,6 +135,7 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {} } = {
         const statusResponse = await page.request.get(STUDIO + '/api/preview/' + buildId + '/status', {
           headers: { 'X-Preview-Session': token ?? '' }, timeout: 5000,
         }).catch(() => null);
+        if (onDebug && statusResponse && !statusResponse.ok()) onDebug('preview status HTTP ' + statusResponse.status());
         const status = statusResponse?.ok() ? (await statusResponse.json().catch(() => null))?.status : null;
         if (status && status !== lastProgress) { lastProgress = status; onProgress('build_' + status); }
         const iframe = page.locator('[data-testid="preview-iframe"]').last();
