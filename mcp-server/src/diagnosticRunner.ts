@@ -14,11 +14,11 @@ const stepSchema = leaseSchema.extend({
 const finishSchema = leaseSchema.extend({
   status: z.enum(['completed', 'failed']),
   proof: z.object({
-    buildId: uuid, backendStatus: z.literal('ready'),
+    buildId: z.string().regex(/^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|rev_[0-9]{1,20}_[a-z0-9]{1,32})$/i), backendStatus: z.literal('ready'),
     rootChildCount: z.number().int().positive(), textLength: z.number().int().nonnegative(),
     ownershipReleased: z.literal(true),
   }).strict().optional(),
-  reason: z.enum(['timeout', 'browser_failed', 'compile_failed', 'runner_interrupted']).optional(),
+  reason: z.enum(['timeout', 'browser_failed', 'compile_failed', 'quality_blocked', 'runner_interrupted']).optional(),
 }).strict();
 
 let lastPoll = 0;

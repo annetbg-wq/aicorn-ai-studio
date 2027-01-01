@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { permittedURL, safeChildEnvironment } from './browser.mjs';
+import { BUILD_ID, permittedURL, safeChildEnvironment } from './browser.mjs';
 test('browser network allowlist only permits local Studio and backend', () => {
   assert(permittedURL('http://127.0.0.1:5183/studio'));
   assert(permittedURL('http://127.0.0.1:3000/api/health'));
@@ -17,4 +17,10 @@ test('child processes never inherit runner or Supabase credentials', () => {
   assert.equal(child.SUPABASE_SERVICE_ROLE_KEY, undefined);
   delete process.env.AIC_DIAGNOSTIC_RUNNER_TOKEN;
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+});
+
+test('real revision identifiers are accepted, traversal is rejected', () => {
+  assert(BUILD_ID.test('rev_1798807551709_gl3mma'));
+  assert(BUILD_ID.test('4ae8c871-2866-4af7-82d2-5e0801d83811'));
+  assert(!BUILD_ID.test('../etc/passwd'));
 });

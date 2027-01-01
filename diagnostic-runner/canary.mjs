@@ -18,8 +18,18 @@ try {
       const messages = input.body.messages ?? [];
       const toText = value => Array.isArray(value) ? value.map(part => part?.text || '').join('\n') : String(value || '');
       const stream = Boolean(input.body.stream);
-      const content = fixtures.responseTextForLLM(toText(messages[0]?.content), toText(messages.at(-1)?.content), stream);
-      steps.set(input.stepId, JSON.stringify({ choices: [stream ? { delta: { content } } : { message: { content } }] }));
+      const system = toText(messages[0]?.content);
+      const content = system.includes("Rewrite the user's product idea")
+        ? 'Create a single-page counter product landing: visible count, increment action, and product proof tabs. No authentication, extra routes or external data.'
+        : system.includes('market/product strategist')
+          ? JSON.stringify({ appName: 'Live Canary Counter', summary: 'A single landing page with a clear value proposition and an interactive counter.',
+              skeleton: 'landing-page', pages: [{ path: '/', name: 'Counter', file: 'src/App.tsx', purpose: 'Show counter and product proof' }],
+              fileTree: { 'src/App.tsx': 'Interactive counter and product proof', 'src/config/app.ts': 'Product identity and CTA labels', 'src/data/content.ts': 'Product copy and proof panels' },
+              dataModel: 'Local count and active proof tab; no authentication or remote data.',
+              contextContract: 'Builder owns architecture, implementation, and self-test.',
+              notes: ['One route; preserve the landing product slot contract.'] })
+          : fixtures.responseTextForLLM(system, toText(messages.at(-1)?.content), stream);
+      steps.set(input.stepId, JSON.stringify({ choices: [stream ? { delta: { content }, finish_reason: 'stop' } : { message: { content } }] }));
       console.log('Intercepted', input.stepName, 'stream=', stream, 'system=', toText(messages[0]?.content).slice(0, 180), 'result chars=', content.length);
       return { stepId: input.stepId };
     }

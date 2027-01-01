@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export const STUDIO = 'http://127.0.0.1:5183';
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const BUILD_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|rev_[0-9]{1,20}_[a-z0-9]{1,32})$/i;
 export function safeChildEnvironment() {
   return Object.fromEntries(Object.entries({
     PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8',
@@ -31,6 +31,7 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDe
     let stepCount = 0;
     let buildId = null;
     let ownershipReleased = false;
+    let promotedRevision = null;
     let terminalCompileFailure = false;
     let lastStepAt = Date.now();
     if (onDebug) {
@@ -47,9 +48,12 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDe
       const line = values.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join(' ');
       if (line.includes('controller_compiling')) {
         const id = line.match(/"buildId"\s*:\s*"([^"]+)"/)?.[1];
-        if (id && UUID.test(id)) { buildId = id; ownershipReleased = false; }
+        if (id && BUILD_ID.test(id) && !line.includes('"buildStage":"skeleton"')) { buildId = id; ownershipReleased = false; promotedRevision = null; }
       }
-      if (line.includes('generation_preview_ownership_released')) ownershipReleased = true;
+      if (line.includes('generation_preview_ownership_released')) {
+        ownershipReleased = true;
+        promotedRevision = line.match(/"activeRevisionId"\s*:\s*"([^"]+)"/)?.[1] ?? null;
+      }
       if (line.includes('final_stop_reason') && /compile_failed|build_failed/i.test(line)) terminalCompileFailure = true;
     });
     await context.route('**/*', async route => {
@@ -129,6 +133,10 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDe
       }
       if (terminalCompileFailure) throw new Error('compile_failed');
       const body = await page.locator('body').innerText({ timeout: 2000 }).catch(() => '');
+      if (ownershipReleased && (body.includes('Files were generated, but preview is blocked') || body.includes('Превью не готово.'))) {
+        onDebug?.('Studio explicitly blocked preview: ' + body.slice(-4000));
+        throw new Error('quality_blocked');
+      }
       if (body.includes('Open Settings') && body.includes('Agent Models')) throw new Error('browser_failed');
       if (buildId) {
         const token = await page.evaluate(() => sessionStorage.getItem('AIC_PREVIEW_SESSION_ID')).catch(() => null);
@@ -139,7 +147,7 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDe
         const status = statusResponse?.ok() ? (await statusResponse.json().catch(() => null))?.status : null;
         if (status && status !== lastProgress) { lastProgress = status; onProgress('build_' + status); }
         const iframe = page.locator('[data-testid="preview-iframe"]').last();
-        if (status === 'ready' && ownershipReleased && await iframe.isVisible().catch(() => false)) {
+        if (status === 'ready' && ownershipReleased && promotedRevision === buildId && await iframe.isVisible().catch(() => false)) {
           const view = await iframe.evaluate(node => {
             const root = node.contentDocument?.getElementById('root');
             return { src: node.getAttribute('src'), rootChildCount: root?.children.length ?? 0,

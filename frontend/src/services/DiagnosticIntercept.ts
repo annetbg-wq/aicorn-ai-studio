@@ -176,7 +176,14 @@ export async function interceptForDiagnosticRunStream(
   const stepId = await registerPendingStep(runId, endpoint, headers, body, stepName, true);
   const text = await waitForResolution(runId, stepId);
 
-  const responseChunk = isHeadlessRunner() ? JSON.stringify(JSON.parse(text)) : text;
+  let responseChunk = text;
+  if (isHeadlessRunner()) {
+    const chunk = JSON.parse(text);
+    if (Array.isArray(chunk.choices)) chunk.choices = chunk.choices.map((choice: Record<string, unknown>) => ({
+      ...choice, finish_reason: choice.finish_reason ?? 'stop',
+    }));
+    responseChunk = JSON.stringify(chunk);
+  }
   const sse = `data: ${responseChunk}\n\ndata: [DONE]\n\n`;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {

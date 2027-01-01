@@ -25,6 +25,8 @@ jobs:
         run: npm ci && npm run typecheck && npm test
       - name: Build actual Rundea worker container
         run: docker build -f diagnostic-runner/Dockerfile.rundea -t studio-diagnostic-runner:ci .
+      - name: Landing skeleton contract regression
+        run: docker run --rm --network none studio-diagnostic-runner:ci sh -c 'cd frontend && npx --no-install vitest run src/services/__tests__/OutputTruthLandingContract.test.ts'
       - name: Runner safety tests
         run: docker run --rm --network none studio-diagnostic-runner:ci node --test diagnostic-runner/browser.test.mjs
       - name: Real Studio browser, intercepted fixture responses, compile and preview

@@ -62,7 +62,7 @@ try {
     } catch (error) {
       // Never publish browser exceptions or URLs that may contain session data.
       const reason = stopping ? 'runner_interrupted' : controller.signal.aborted || error?.message === 'timeout'
-        ? 'timeout' : error?.message === 'compile_failed' ? 'compile_failed' : 'browser_failed';
+        ? 'timeout' : error?.message === 'quality_blocked' ? 'quality_blocked' : error?.message === 'compile_failed' ? 'compile_failed' : 'browser_failed';
       await rpc('finish', { ...lease, status: 'failed', reason }).catch(() => {});
       console.error('Diagnostic run ended:', reason);
     } finally {
