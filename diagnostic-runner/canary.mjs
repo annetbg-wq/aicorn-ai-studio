@@ -7,7 +7,7 @@ import { startLocalServices } from './local-services.mjs';
 import fixtures from '../e2e/live-canary-fixtures.cjs';
 const local = await startLocalServices();
 const controller = new AbortController();
-const timeout = setTimeout(() => controller.abort(), 3 * 60_000);
+const timeout = setTimeout(() => controller.abort(), 2 * 60_000);
 const steps = new Map();
 try {
   const job = { runId: randomUUID(), lease: randomUUID(), prompt: 'landing page for a simple counter product' };
@@ -39,7 +39,14 @@ try {
     }
     throw new Error('unexpected operation');
   };
-  const proof = await runBrowser(job, rpc, { signal: controller.signal, onProgress: console.log, onDebug: console.log, idleTimeoutMs: 45_000 });
+  const proof = await runBrowser(job, rpc, { signal: controller.signal, onProgress: console.log, onDebug: console.log, idleTimeoutMs: 45_000,
+    verifyPreview: async frame => {
+      await frame.locator('[data-testid="live-canary-surface"]').waitFor({ state: 'visible', timeout: 10_000 });
+      const count = frame.locator('[data-testid="count-value"]');
+      assert.equal((await count.innerText()).trim(), '0');
+      await frame.getByRole('button', { name: 'Increment', exact: true }).click({ timeout: 5000 });
+      assert.equal((await count.innerText()).trim(), '1');
+    } });
   assert(steps.size > 0);
   assert.equal(proof.backendStatus, 'ready');
   assert(proof.rootChildCount > 0);

@@ -15,7 +15,7 @@ export function permittedURL(raw) {
   return url.protocol === 'http:' && url.hostname === '127.0.0.1' &&
     ['5183', '3000'].includes(url.port);
 }
-export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDebug, idleTimeoutMs = 0 } = {}) {
+export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDebug, verifyPreview, idleTimeoutMs = 0 } = {}) {
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({
     headless: true, env: safeChildEnvironment(), args: ['--disable-dev-shm-usage'],
@@ -32,6 +32,7 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDe
     let buildId = null;
     let ownershipReleased = false;
     let promotedRevision = null;
+    let finalReady = false;
     let terminalCompileFailure = false;
     let lastStepAt = Date.now();
     if (onDebug) {
@@ -48,8 +49,10 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDe
       const line = values.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join(' ');
       if (line.includes('controller_compiling')) {
         const id = line.match(/"buildId"\s*:\s*"([^"]+)"/)?.[1];
-        if (id && BUILD_ID.test(id) && !line.includes('"buildStage":"skeleton"')) { buildId = id; ownershipReleased = false; promotedRevision = null; }
+        if (id && BUILD_ID.test(id) && !line.includes('"buildStage":"skeleton"')) { buildId = id; ownershipReleased = false; promotedRevision = null; finalReady = false; }
       }
+      if (line.includes('ready_set') && (line.includes('"buildStage":"final"') || line.includes('"buildStage":"repair"')) &&
+          line.includes('"buildId":"' + buildId + '"')) finalReady = true;
       if (line.includes('generation_preview_ownership_released')) {
         ownershipReleased = true;
         promotedRevision = line.match(/"activeRevisionId"\s*:\s*"([^"]+)"/)?.[1] ?? null;
@@ -147,7 +150,7 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDe
         const status = statusResponse?.ok() ? (await statusResponse.json().catch(() => null))?.status : null;
         if (status && status !== lastProgress) { lastProgress = status; onProgress('build_' + status); }
         const iframe = page.locator('[data-testid="preview-iframe"]').last();
-        if (status === 'ready' && ownershipReleased && promotedRevision === buildId && await iframe.isVisible().catch(() => false)) {
+        if (status === 'ready' && finalReady && ownershipReleased && (!promotedRevision || promotedRevision === buildId) && await iframe.isVisible().catch(() => false)) {
           const view = await iframe.evaluate(node => {
             const root = node.contentDocument?.getElementById('root');
             return { src: node.getAttribute('src'), rootChildCount: root?.children.length ?? 0,
@@ -155,16 +158,13 @@ export async function runBrowser(job, rpc, { signal, onProgress = () => {}, onDe
           }).catch(() => null);
           const previewURL = view?.src ? new URL(view.src, STUDIO) : null;
           if (stepCount > 0 && view?.rootChildCount > 0 && previewURL?.origin === STUDIO &&
-              previewURL.pathname.startsWith('/preview/' + buildId + '/')) {
+              (previewURL.pathname === '/preview/' + buildId || previewURL.pathname.startsWith('/preview/' + buildId + '/'))) {
+            if (verifyPreview) await verifyPreview(page.frameLocator('[data-testid="preview-iframe"]'));
             return { buildId, backendStatus: 'ready', rootChildCount: view.rootChildCount,
               textLength: view.textLength, ownershipReleased: true };
           }
-          // The backend may expose a directory route without a trailing slash.
-          if (stepCount > 0 && view?.rootChildCount > 0 && previewURL?.origin === STUDIO &&
-              previewURL.pathname === '/preview/' + buildId) {
-            return { buildId, backendStatus: 'ready', rootChildCount: view.rootChildCount,
-              textLength: view.textLength, ownershipReleased: true };
-          }
+          if (onDebug) onDebug('Final proof pending: ' + JSON.stringify({ hasIframeRoot: !!view?.rootChildCount,
+            frameMatches: previewURL?.pathname.startsWith('/preview/' + buildId), ownershipReleased, finalReady }));
         }
       }
       await delay(1500, undefined, { signal });
