@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { permittedURL, safeChildEnvironment } from './browser.mjs';
+test('browser network allowlist only permits local Studio and backend', () => {
+  assert(permittedURL('http://127.0.0.1:5183/studio'));
+  assert(permittedURL('http://127.0.0.1:3000/api/health'));
+  for (const url of ['https://127.0.0.1:5183/', 'http://127.0.0.1:8788/', 'http://127.0.0.1:59999/',
+    'https://studio-mcp.bachopus.com/mcp', 'http://169.254.169.254/', 'http://127.0.0.1.evil.test:5183/']) {
+    assert(!permittedURL(url), url);
+  }
+});
+test('child processes never inherit runner or Supabase credentials', () => {
+  process.env.AIC_DIAGNOSTIC_RUNNER_TOKEN = 'test-secret';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-secret';
+  const child = safeChildEnvironment();
+  assert.equal(child.AIC_DIAGNOSTIC_RUNNER_TOKEN, undefined);
+  assert.equal(child.SUPABASE_SERVICE_ROLE_KEY, undefined);
+  delete process.env.AIC_DIAGNOSTIC_RUNNER_TOKEN;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+});
